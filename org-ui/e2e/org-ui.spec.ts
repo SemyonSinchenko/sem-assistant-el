@@ -76,6 +76,20 @@ test('rich markup in titles and bodies renders', async ({ page }) => {
   await expect(row.locator('b', { hasText: 'важно' })).toBeVisible();
 });
 
+test('Hide DONE hides finished entries with their subtrees and is remembered', async ({ page }) => {
+  write('done.org', '* TODO open\n* DONE finished\n** TODO child of done\n* CANCELLED dropped\n* NEXT next\n');
+  await login(page, '#files/done.org');
+  await expect(page.locator('.hl')).toHaveCount(5);
+  await page.getByRole('button', { name: 'Hide DONE' }).click();
+  await expect(page.locator('.hl .tt')).toHaveText(['open', 'next']);
+  await expect(page.getByText('2 DONE hidden')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.hl .tt')).toHaveText(['open', 'next']);
+  await page.getByRole('button', { name: 'Hide DONE' }).click();
+  await expect(page.locator('.hl')).toHaveCount(5);
+  expect(read('done.org')).toBe('* TODO open\n* DONE finished\n** TODO child of done\n* CANCELLED dropped\n* NEXT next\n');
+});
+
 test('inbox is read-only and shows the hint', async ({ page }) => {
   await login(page, '#files/inbox-mobile.org');
   await expect(page.getByText('Raw entries')).toBeVisible();
@@ -193,6 +207,19 @@ test('calendar shows events, preview and opens the file', async ({ page }) => {
   await page.getByRole('button', { name: 'Open in file' }).click();
   await expect(page).toHaveURL(/#files\/tasks\.org$/);
   await expect(page.locator('.hl', { hasText: 'Тело задачи.' })).toBeVisible();
+});
+
+test('long titles are clamped and shown in full on hover', async ({ page }) => {
+  const long = 'make power of attorney for mortgage closure at the notary office downtown';
+  write('long.org', `* TODO ${long}\nSCHEDULED: <2026-11-26 Thu 13:00-13:45>\n`);
+  await login(page, '#calendar/timeGridWeek/2026-11-23');
+  const ev = page.locator('.fc-event', { hasText: 'make power' });
+  await expect(ev.locator('.fc-ev.tight, .et[style*="--lines"]')).toHaveCount(1);
+  await ev.hover();
+  await expect(page.getByRole('tooltip')).toContainText(long);
+  await expect(page.getByRole('tooltip')).toContainText('long.org');
+  await page.mouse.move(5, 5);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
 });
 
 test('calendar filter by tag hides entries', async ({ page }) => {

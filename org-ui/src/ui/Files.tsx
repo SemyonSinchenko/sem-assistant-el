@@ -49,6 +49,7 @@ export function FileView({ path }: { path: string }) {
   const entry = cache[path];
   const [folded, setFolded] = useState<Set<number>>(() => new Set(load<number[]>(foldKey(path), [])));
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const [hideDone, setHideDone] = useState(() => load<boolean>('hideDone', false));
 
   useEffect(() => {
     void loadFile(path, true);
@@ -69,17 +70,27 @@ export function FileView({ path }: { path: string }) {
   };
 
   const org = entry?.org;
-  const rows = useMemo(() => {
-    if (!org) return [];
+  const { rows, hiddenDone } = useMemo(() => {
+    if (!org) return { rows: [], hiddenDone: 0 };
     const out: Headline[] = [];
+    let hidden = 0;
     let hideBelow = Infinity;
     for (const h of org.headlines) {
       if (h.level > hideBelow) continue;
-      hideBelow = folded.has(h.line) ? h.level : Infinity;
+      hideBelow = Infinity;
+      const done = !!h.keyword && org.todo.done.includes(h.keyword);
+      const wanted = highlight?.path === path && highlight.line === h.line;
+      if (hideDone && done && !wanted) {
+        // a DONE entry is hidden together with its subtree
+        hidden++;
+        hideBelow = h.level;
+        continue;
+      }
+      if (folded.has(h.line)) hideBelow = h.level;
       out.push(h);
     }
-    return out;
-  }, [org, folded]);
+    return { rows: out, hiddenDone: hidden };
+  }, [org, folded, hideDone, highlight, path]);
 
   const ro = isReadOnly(config, path);
   const isInbox = path === config.inbox.path;
@@ -91,6 +102,7 @@ export function FileView({ path }: { path: string }) {
           <h1>{path}</h1>
           <div className="meta">
             {org ? `${org.headlines.length} headlines` : loading[path] ? 'Loading…' : ''}
+            {hiddenDone > 0 && ` · ${hiddenDone} DONE hidden`}
             {ro && ' · read-only'}
             {errors[path] && <span className="errt"> · {errors[path]}</span>}
           </div>
@@ -101,6 +113,16 @@ export function FileView({ path }: { path: string }) {
           </button>
           <button className="btn sm" onClick={() => persistFold(new Set())}>
             Expand all
+          </button>
+          <button
+            className={'btn sm' + (hideDone ? ' on' : '')}
+            aria-pressed={hideDone}
+            onClick={() => {
+              setHideDone(!hideDone);
+              save('hideDone', !hideDone || null);
+            }}
+          >
+            Hide DONE
           </button>
           <button className="btn sm" onClick={() => void loadFile(path, true)} aria-label="Refresh">
             <Icon name="refresh" size={15} />

@@ -4,7 +4,7 @@ import FullCalendar from '@fullcalendar/react';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import interactionPlugin from '@fullcalendar/interaction';
 import timeGridPlugin from '@fullcalendar/timegrid';
-import type { DatesSetArg, EventClickArg, EventContentArg, EventDropArg } from '@fullcalendar/core';
+import type { DatesSetArg, EventClickArg, EventContentArg, EventDropArg, EventHoveringArg, EventMountArg } from '@fullcalendar/core';
 import type { EventResizeDoneArg } from '@fullcalendar/interaction';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fileColor, isReadOnly, type FilterPreset } from '../config';
@@ -19,6 +19,38 @@ import { Keyword, PlanningChips, Priority, Tags } from './Chips';
 import { Icon } from './Icons';
 import { Inline, OrgBody, plainTitle } from './OrgRender';
 
+interface Tip {
+  x: number;
+  y: number;
+  title: string;
+  time: string;
+  path: string;
+  note: string;
+}
+
+const canHover = typeof matchMedia !== 'undefined' && matchMedia('(hover: hover)').matches;
+
+/** Clamp the title of a time-grid event to the number of whole lines that fit. */
+function clampTitle(el: HTMLElement) {
+  const et = el.querySelector<HTMLElement>('.fc-timegrid-event .et');
+  if (!et) return;
+  const ev = et.closest<HTMLElement>('.fc-ev')!;
+  ev.classList.remove('tight');
+  et.style.removeProperty('--lines');
+  const lh = parseFloat(getComputedStyle(et).lineHeight) || 15;
+  const lines = Math.floor((el.getBoundingClientRect().bottom - et.getBoundingClientRect().top - 2) / lh);
+  // not even one full line below the time: put time and title on one line
+  if (lines < 1) ev.classList.add('tight');
+  else et.style.setProperty('--lines', String(lines));
+}
+
+function noteOf(e: CalEvent): string {
+  if (e.kind === 'deadline') return 'DEADLINE — change it in the editor';
+  if (e.repeating) return 'Repeating — move it in the editor';
+  if (e.kind === 'title' || e.kind === 'body') return 'Timestamp in the text — not draggable';
+  return '';
+}
+
 interface Sel {
   path: string;
   line: number;
@@ -30,6 +62,7 @@ export function CalendarView({ view, date }: { view: CalView | null; date: strin
   const [fopen, setFopen] = useState(false);
   const [range, setRange] = useState<{ from: string; to: string } | null>(null);
   const [sel, setSel] = useState<Sel | null>(null);
+  const [tip, setTip] = useState<Tip | null>(null);
   const [userPresets, setUserPresets] = useState<FilterPreset[]>(() => load<FilterPreset[]>('presets', []));
   const cal = useRef<FullCalendar>(null);
   const mobile = innerWidth <= 760;
@@ -211,7 +244,26 @@ export function CalendarView({ view, date }: { view: CalView | null; date: strin
             longPressDelay={400}
             events={events}
             datesSet={onDates}
+            eventDidMount={(a: EventMountArg) => requestAnimationFrame(() => clampTitle(a.el))}
+            eventMouseEnter={(a: EventHoveringArg) => {
+              const e = a.event.extendedProps as CalEvent;
+              if (!canHover || e.kind === 'warning') return;
+              const r = a.el.getBoundingClientRect();
+              const right = r.right + 300 < innerWidth;
+              setTip({
+                x: right ? r.right + 8 : Math.max(8, r.left - 308),
+                y: Math.min(r.top, innerHeight - 140),
+                title: a.event.title,
+                time: a.event.allDay ? 'all-day' : a.el.querySelector('.tm')?.textContent ?? '',
+                path: e.path,
+                note: noteOf(e),
+              });
+            }}
+            eventMouseLeave={() => setTip(null)}
+            eventDragStart={() => setTip(null)}
+            eventResizeStart={() => setTip(null)}
             eventClick={(a: EventClickArg) => {
+              setTip(null);
               const e = a.event.extendedProps as CalEvent;
               setSel({ path: e.path, line: e.line });
             }}
@@ -221,9 +273,14 @@ export function CalendarView({ view, date }: { view: CalView | null; date: strin
               const e = arg.event.extendedProps as CalEvent;
               if (e.kind === 'warning') return null;
               return (
-                <div className="fc-ev" title={e.draggable ? undefined : e.kind === 'deadline' ? 'DEADLINE — change it in the editor' : e.repeating ? 'Repeating — move it in the editor' : undefined}>
+                <div className="fc-ev">
                   {e.kind === 'deadline' && <i className="dl">DL</i>}
-                  {arg.timeText && <span className="tm">{arg.timeText}</span>}
+                  {arg.timeText && (
+                    <span className="tm">
+                      {arg.timeText.split(' - ')[0]}
+                      {arg.timeText.includes(' - ') && <span className="tm-end"> - {arg.timeText.split(' - ')[1]}</span>}
+                    </span>
+                  )}
                   {e.repeating && '↻ '}
                   <span className="et">{arg.event.title}</span>
                 </div>
@@ -232,6 +289,17 @@ export function CalendarView({ view, date }: { view: CalView | null; date: strin
           />
         </div>
       </div>
+      {tip && (
+        <div className="evtip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
+          <div className="evtip-t">{tip.title}</div>
+          <div className="evtip-m">
+            <span className="dot" style={{ ['--c' as string]: fileColor(config, tip.path) }} />
+            {tip.time && <span>{tip.time}</span>}
+            <span>{tip.path}</span>
+          </div>
+          {tip.note && <div className="evtip-n">{tip.note}</div>}
+        </div>
+      )}
       {selected && sel && <Preview sel={sel} h={selected} onClose={() => setSel(null)} />}
     </div>
   );
