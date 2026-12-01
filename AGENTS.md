@@ -12,6 +12,58 @@ Source lives in `app/elisp/`. Tests live in `app/elisp/tests/`.
 
 ---
 
+## Privacy Boundary — the org-roam repository is PUBLIC
+
+**Treat `/data/org-roam` as a public (semi-public) surface.** `sem-git-sync.el`
+commits it with `git add -A` and pushes it to GitHub on a cron schedule; the
+roam graph is meant to be shareable. Any private data that lands in a tracked
+path there is a leak, and a leak survives in git history even after the file is
+deleted. This has already happened once: while integrating orgnote, `notes/`
+and `journal/` were placed in the repository and silently pushed to GitHub.
+
+### Data zones
+
+| Location | Zone | Reaches |
+|---|---|---|
+| `/data/org-roam/org-files/` | **public** roam graph | git + orgnote |
+| `/data/org-roam/notes/`, `journal/`, `digest/` | private / generated | orgnote only |
+| `/data/org-roam/sem/`, `.orgnote/` | private copies, client config | orgnote only |
+| `/data/tasks/` | private (WebDAV) | never git, never orgnote |
+| `/data/` (logs, cursors, elfeed DB, `.orgnote-home/`) | daemon internals | nowhere |
+
+### Rules
+
+1. **Private by default.** Any new file or directory the daemon writes under
+   `/data/org-roam` must be explicitly classified. Unless the operator has
+   confirmed it is public graph content, add it to
+   `sem-git-sync-private-paths` (`sem-git-sync.el`) in the same change.
+2. **Never write private content into the public graph.** Tasks, inbox items,
+   journal entries, personal notes, the daily plan, `errors.org`, logs, raw
+   LLM output, and anything derived from them must not be written into
+   `org-files/` or other tracked paths, not even as excerpts, links, or
+   backlinks. LLM-generated graph nodes must go through `sem-security` masking.
+3. **No secrets inside the repository.** Tokens, configs, and backups
+   (orgnote-cli config, `.orgnote-backups`, SSH material) live outside
+   `/data/org-roam`. Never move them in, not even into an excluded path.
+4. **Use `.git/info/exclude`, not `.gitignore`, for orgnote-only paths.**
+   orgnote-cli honours `.gitignore`, so a `.gitignore` entry would also stop
+   publishing to orgnote. `sem-git-sync--protect-private-paths` maintains the
+   exclude file and untracks already-committed copies.
+5. **Fail closed.** `sem-git-sync-org-roam` must abort without staging,
+   committing, or pushing when private paths cannot be protected. Do not
+   weaken this, do not reorder it after `git add`, and do not add other commit
+   or push paths that bypass it.
+6. **Moving data across zones is a privacy change.** Any change to
+   `sem-paths.el`, `sem-migrate.el`, `sem-orgnote.el`, `sem-git-sync.el`, or to
+   where a module writes files must state which zone every affected path
+   belongs to. It must also add or extend a test asserting that private paths
+   are not tracked (see `sem-git-sync-test-private-paths-untracked-and-excluded`).
+7. **If you notice private data tracked or pushed, stop and tell the
+   operator.** Do not try to clean it up yourself. History rewrites
+   (`git filter-repo`, force-push) are operator actions.
+
+---
+
 ## Commands
 
 ### Run all tests
@@ -23,23 +75,44 @@ eask test ert app/elisp/tests/sem-test-runner.el
 ### Run a single test file
 
 ```sh
-eask emacs --batch \
+eask emacs --batch -L app/elisp -L app/elisp/tests \
   --load app/elisp/tests/sem-mock.el \
   --load app/elisp/tests/sem-core-test.el \
-  --eval "(ert-run-tests-batch-and-exit)"
+  -f ert-run-tests-batch-and-exit
 ```
 
 Replace `sem-core-test.el` with the file under test. Always load
-`sem-mock.el` first so behavioral mocks are available.
+`sem-mock.el` first so behavioral mocks are available. The `-L` flags are
+required: test files `require` source modules by name.
 
 ### Run a single named test
 
 ```sh
-eask emacs --batch \
+eask emacs --batch -L app/elisp -L app/elisp/tests \
   --load app/elisp/tests/sem-mock.el \
   --load app/elisp/tests/sem-core-test.el \
-  --eval "(ert-run-tests-batch-and-exit 'sem-core-test-cursor-roundtrip)"
+  --eval '(ert-run-tests-batch-and-exit (quote sem-core-test-cursor-roundtrip))'
 ```
+
+**`eask emacs` quoting pitfall:** eask re-runs its arguments through
+`/bin/sh` and only re-quotes arguments that contain spaces. An `--eval`
+form without spaces, such as `"(ert-run-tests-batch-and-exit)"`, or one using
+the `'symbol` shorthand, fails with `/bin/sh: Syntax error: "(" unexpected`.
+Use `-f FUNCTION` for zero-argument calls and `(quote ...)` instead of `'`.
+If in doubt, bypass eask and call Emacs directly with the eask-installed packages
+(replace `30.2` with the directory present under `.eask/`):
+
+```sh
+emacs -Q --batch \
+  --eval '(progn (setq package-user-dir (expand-file-name ".eask/30.2/elpa")) (package-initialize))' \
+  -L app/elisp -L app/elisp/tests \
+  --load app/elisp/tests/sem-mock.el \
+  --load app/elisp/tests/sem-core-test.el \
+  -f ert-run-tests-batch-and-exit
+```
+
+A few test files (`sem-init-test.el`, `sem-rss-test.el`) have tests that only
+pass inside the full suite. Treat the full-suite run as authoritative.
 
 ### Check unmatched parentheses / brackets
 
@@ -54,7 +127,8 @@ sh dev/elisplint.sh app/elisp/sem-core.el app/elisp/sem-router.el
 ```
 
 The linter uses `scan-sexps` via Emacs batch mode and reports the line of the
-first unmatched delimiter. Run this before committing any elisp change.
+first unmatched delimiter (on stdout; the exit code is always 0, so check the
+output). Run this before committing any elisp change.
 
 ### Start the daemon (Docker)
 
@@ -82,7 +156,8 @@ app/elisp/              Source modules (load order matters — see init.el)
   sem-daily-plan.el     Morning day plan (/data/tasks/daily-plan.org)
   sem-migrate.el        One-time migration to the /data/tasks + org-roam split
   sem-orgnote.el        orgnote-cli sync of /data/org-roam (+ read-only task copies)
-  sem-git-sync.el       Automated org-roam → GitHub sync
+  sem-git-sync.el       Automated org-roam → GitHub sync (privacy gate:
+                        sem-git-sync-private-paths, see Privacy Boundary)
   tests/                ERT test suite
     sem-mock.el         Shared mock helpers (load first)
     sem-test-runner.el  Full suite runner
