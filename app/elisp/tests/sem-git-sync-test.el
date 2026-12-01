@@ -121,7 +121,9 @@
                (sem-core-cron-guard-serialize-poll-seconds 0.1)
                (sem-core-cron-guard-max-serialize-wait-seconds 1)
                (sem-git-sync-use-cron-guard nil))
-           ,@body)
+           (cl-letf (((symbol-function 'sem-git-sync--protect-private-paths)
+                      (lambda () t)))
+             ,@body))
        (when (file-directory-p guard-dir)
          (delete-directory guard-dir t)))))
 
@@ -235,6 +237,8 @@
   (let ((push-called nil))
     (cl-letf (((symbol-function 'file-directory-p)
                (lambda (_) t))
+              ((symbol-function 'sem-git-sync--protect-private-paths)
+               (lambda () t))
               ((symbol-function 'sem-git-sync--run-command)
                (lambda (program args &optional _dir)
                  (if (and (string= program "git")
@@ -552,6 +556,62 @@
       ;; Note: In actual implementation, teardown is called via unwind-protect
       ;; This test verifies the structure is in place
       (should t))))  ; If we get here without error, structure is correct
+
+;;; Private paths
+
+(defmacro sem-git-sync-test--with-repo (&rest body)
+  "Run BODY with `sem-git-sync-org-roam-dir' bound to a fresh git repository."
+  (declare (indent 0))
+  `(let ((sem-git-sync-org-roam-dir (make-temp-file "sem-git-repo-" t)))
+     (unwind-protect
+         (progn
+           (call-process "git" nil nil nil "-C" sem-git-sync-org-roam-dir "init" "-q")
+           ,@body)
+       (delete-directory sem-git-sync-org-roam-dir t))))
+
+(defun sem-git-sync-test--git (&rest args)
+  "Run git ARGS in `sem-git-sync-org-roam-dir' and return trimmed output."
+  (string-trim (cdr (sem-git-sync--run-command "git" args sem-git-sync-org-roam-dir))))
+
+(ert-deftest sem-git-sync-test-private-paths-untracked-and-excluded ()
+  "Test notes/, journal/ and digest/ leave the index, stay on disk and are not re-added."
+  (sem-git-sync-test--with-repo
+    (dolist (file '("notes/secret.org" "journal/2026-11.org"
+                    "org-files/notes/node.org" "digest/d.org"))
+      (let ((path (expand-file-name file sem-git-sync-org-roam-dir)))
+        (make-directory (file-name-directory path) t)
+        (write-region "x\n" nil path nil 'silent)))
+    (sem-git-sync-test--git "add" "-A")
+    (should (sem-git-sync--protect-private-paths))
+    (should (sem-git-sync--protect-private-paths))
+    (sem-git-sync-test--git "add" "-A")
+    (should (equal (split-string (sem-git-sync-test--git "ls-files") "\n" t)
+                   '("org-files/notes/node.org")))
+    (should (file-exists-p (expand-file-name "notes/secret.org" sem-git-sync-org-roam-dir)))
+    (let ((exclude (with-temp-buffer
+                     (insert-file-contents
+                      (expand-file-name ".git/info/exclude" sem-git-sync-org-roam-dir))
+                     (buffer-string))))
+      (should (= 1 (with-temp-buffer (insert exclude)
+                                     (how-many "^/notes/$" (point-min) (point-max))))))))
+
+(ert-deftest sem-git-sync-test-protect-failure-stops-before-staging ()
+  "Test sync does not stage or commit when private paths cannot be protected."
+  (let ((commands '()))
+    (cl-letf (((symbol-function 'file-directory-p) (lambda (_) t))
+              ((symbol-function 'sem-git-sync--run-command)
+               (lambda (_program args &optional _dir)
+                 (push args commands)
+                 (cond
+                  ((equal args '("rev-parse" "--git-dir")) (cons 0 ".git\n"))
+                  ((equal (car args) "rm") (cons 128 "fatal: index locked"))
+                  (t (cons 0 ".git/info/exclude\n")))))
+              ((symbol-function 'sem-git-sync--exclude-private-paths) #'ignore)
+              ((symbol-function 'sem-core-log-error) (lambda (&rest _) nil)))
+      (let ((sem-git-sync-use-cron-guard nil))
+        (should-not (sem-git-sync-org-roam)))
+      (should-not (member '("add" "-A") commands))
+      (should-not (assoc "commit" commands)))))
 
 ;;; Run Tests
 

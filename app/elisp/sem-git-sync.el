@@ -22,6 +22,13 @@
 (defconst sem-git-sync-ssh-key "/root/.ssh/id_rsa"
   "Path to the SSH private key for GitHub authentication.")
 
+(defconst sem-git-sync-private-paths '("notes/" "journal/" "digest/")
+  "Repository paths that must never reach git.
+notes/ and journal/ are private; digest/ is generated and would only bloat
+fetches.  They stay in the org-roam repository because orgnote-cli
+publishes them, so they are excluded through .git/info/exclude (orgnote-cli honours
+.gitignore only) and untracked if an earlier sync committed them.")
+
 (defvar sem-git-sync-use-cron-guard t
   "When non-nil, wrap git-sync cron entry points in overlap guards.")
 
@@ -59,6 +66,60 @@ Returns t if there are changes to commit, nil otherwise."
   (let ((result (sem-git-sync--run-command "git" '("status" "--porcelain") sem-git-sync-org-roam-dir)))
     (and (= (car result) 0)
          (not (string-empty-p (string-trim (cdr result)))))))
+
+(defun sem-git-sync--exclude-private-paths ()
+  "Add missing `sem-git-sync-private-paths' entries to .git/info/exclude.
+Signals an error when the exclude file cannot be resolved or written."
+  (let* ((path-result (sem-git-sync--run-command
+                       "git" '("rev-parse" "--git-path" "info/exclude")
+                       sem-git-sync-org-roam-dir))
+         (relative (string-trim (cdr path-result))))
+    (when (or (/= (car path-result) 0) (string-empty-p relative))
+      (error "Cannot resolve .git/info/exclude: %s" relative))
+    (let* ((exclude (expand-file-name relative sem-git-sync-org-roam-dir))
+           (content (if (file-exists-p exclude)
+                        (with-temp-buffer (insert-file-contents exclude) (buffer-string))
+                      ""))
+           (missing (cl-remove-if
+                     (lambda (entry)
+                       (string-match-p (concat "^/?" (regexp-quote entry) "$") content))
+                     sem-git-sync-private-paths)))
+      (when missing
+        (make-directory (file-name-directory exclude) t)
+        (write-region (concat (if (or (string-empty-p content)
+                                      (string-suffix-p "\n" content))
+                                  ""
+                                "\n")
+                              "# private, synced to orgnote only (sem-assistant)\n"
+                              (mapconcat (lambda (entry) (concat "/" entry)) missing "\n")
+                              "\n")
+                      nil exclude t 'silent)))))
+
+(defun sem-git-sync--protect-private-paths ()
+  "Keep `sem-git-sync-private-paths' out of git before anything is staged.
+Excludes them and removes already tracked copies from the index (files on
+disk are kept).  Returns t on success, nil on failure; callers must not
+commit after a failure."
+  (condition-case err
+      (progn
+        (sem-git-sync--exclude-private-paths)
+        (let ((rm-result (sem-git-sync--run-command
+                          "git" (append '("rm" "-r" "-q" "--cached" "--ignore-unmatch" "--")
+                                        (mapcar #'directory-file-name sem-git-sync-private-paths))
+                          sem-git-sync-org-roam-dir)))
+          (if (= (car rm-result) 0)
+              t
+            (sem-core-log-error "git-sync" "GIT-SYNC"
+                                (format "Failed to untrack private paths: %s"
+                                        (string-trim (cdr rm-result)))
+                                nil nil)
+            nil)))
+    (error
+     (sem-core-log-error "git-sync" "GIT-SYNC"
+                         (format "Failed to protect private paths: %s"
+                                 (error-message-string err))
+                         nil nil)
+     nil)))
 
 (defun sem-git-sync--parse-upstream (upstream)
   "Parse UPSTREAM string into (REMOTE . BRANCH).
@@ -327,12 +388,13 @@ Handles nil SSH_AGENT_PID gracefully."
 
 This is the cron entry point. It:
 1. Checks if /data/org-roam is a git repository
-2. Sets up SSH authentication (reuses existing agent if available)
-3. Computes sync-needed state from dirty tree + upstream divergence
-4. Commits local changes (when dirty)
-5. Pulls before push (mandatory for sync-needed)
-6. Pushes pending commits to upstream remote
-7. Tears down SSH agent (if spawned in this cycle)
+2. Keeps `sem-git-sync-private-paths' out of git (aborts on failure)
+3. Sets up SSH authentication (reuses existing agent if available)
+4. Computes sync-needed state from dirty tree + upstream divergence
+5. Commits local changes (when dirty)
+6. Pulls before push (mandatory for sync-needed)
+7. Pushes pending commits to upstream remote
+8. Tears down SSH agent (if spawned in this cycle)
 
 Returns t on success, nil on failure or when no changes to sync.
 Uses unwind-protect to ensure agent teardown runs even on failure."
@@ -372,6 +434,10 @@ Uses unwind-protect to ensure agent teardown runs even on failure."
              (cl-return-from sem-git-sync-org-roam nil)))
 
         (sem-git-sync--abort-rebase-if-needed)
+
+        ;; Fail closed: never stage while private paths may still be tracked.
+        (unless (sem-git-sync--protect-private-paths)
+          (cl-return-from sem-git-sync-org-roam nil))
 
         (let ((initial-state (sem-git-sync--sync-state)))
           (unless (plist-get initial-state :ok)

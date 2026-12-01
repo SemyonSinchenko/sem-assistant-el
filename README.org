@@ -137,9 +137,14 @@ tasks and settings; knowledge files live in the git repository.
   app), the 5-minute cron cycle runs git pre-pull, refreshes read-only copies
   of =tasks.org= / =rec-tasks.org= in =org-roam/sem/=, then =orgnote-cli sync=
   of =/data/org-roam= (log: =logs/orgnote-cli.log=). New =*.sync-conflict-*=
-  files become TODOs in =errors.org=. =digest/archive/= stays in git but is
+  files become TODOs in =errors.org=. =digest/archive/= stays on disk but is
   not published to orgnote. =sem/= and =.orgnote/= are kept out of
   git via =.git/info/exclude=.
+- Privacy: =notes/=, =journal/= and =digest/= are synced to orgnote only, never
+  to git (digests are generated and would only bloat fetches).
+  Every git sync adds them to =.git/info/exclude= (not =.gitignore=, which
+  orgnote-cli honours) and untracks any copy already in the index; the sync
+  aborts if that fails.
 
 ** Self-hosted organice and CORS
 - Organice runs as a dedicated container image and is served through the existing
