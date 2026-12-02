@@ -5,6 +5,9 @@
 # Environment
 .env
 
+# Rollout bookkeeping (dev/rollout.py)
+.rollout-state.json
+
 # straight.el installed packages (but NOT the lockfile)
 app/elisp/straight/repos/
 app/elisp/eln-cache/

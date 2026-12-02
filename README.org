@@ -201,6 +201,29 @@ Rollback (minimal downtime):
 - Certbot can continue managing existing lineages; no extra certbot container is
   required for dual-domain renewal.
 
+** Updating a running server
+From the repository root on the server:
+#+begin_src sh
+git pull && make rollout
+#+end_src
+=make rollout= (=dev/rollout.py=, stdlib Python 3) builds the emacs image,
+runs the ERT suite inside the new image (no network, =data/= hidden), rebuilds
+=org-ui/dist= in a =node:22= container when =org-ui/= or its local
+=config.json= changed, runs =docker compose up -d= (only changed services are
+recreated), restarts =webdav= when =webdav/= changed, then waits for the daemon
+readiness probe and checks =https://WEBDAV_DOMAIN/ui/=. If the tests fail,
+nothing is restarted.
+- =make rollout-dry=: print the commands without running them.
+- =make rollout ARGS=--skip-tests= / =ARGS=--force-ui=.
+- =make rollback=: put the previous emacs image (=sem-emacs:previous=) back into
+  service. org-ui and webdav config follow the checked-out commit.
+- =make status=: deployed vs checked-out commit, container status.
+- =make orgnote-sync=: run the 5-minute cron cycle (git pre-pull, then
+  =orgnote-cli sync=) right now, wait for it and print the tail of
+  =logs/orgnote-cli.log=.
+- podman: auto-detected; override with =COMPOSE="podman-compose"
+  CONTAINER=podman make rollout=.
+
 ** Git settings
 - SSH key expected by git-sync in container: =/root/.ssh/id_rsa=.
 - Git identity must be configured in container (name/email) for commits.

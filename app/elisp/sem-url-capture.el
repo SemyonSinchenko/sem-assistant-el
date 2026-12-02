@@ -32,8 +32,12 @@
 
 ;;; Constants
 
-(defconst sem-url-capture-max-chars 40000
-  "Maximum number of characters to send to LLM after sanitization.")
+(defconst sem-url-capture-max-chars
+  (or (when-let* ((val (getenv "URL_CAPTURE_MAX_CHARS")))
+        (string-to-number val))
+      200000)
+  "Maximum number of characters to send to LLM after sanitization.
+Read from URL_CAPTURE_MAX_CHARS.")
 
 (defconst sem-url-capture-umbrella-tag "umbrella"
   "Tag used to identify umbrella (semantic hub) nodes in org-roam.")
