@@ -34,3 +34,7 @@ app/elisp/eln-cache/
 # Integration test data and results
 test-results/
 test-data/
+spike/
+
+.claude
+.claude-container

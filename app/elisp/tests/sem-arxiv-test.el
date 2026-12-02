@@ -212,6 +212,19 @@
     (should-not (string-match-p ":DOI:" out))
     (should (string-match-p "^#\\+title: .*\n#\\+filetags: :paper:" out))))
 
+;;; Prompts
+
+(ert-deftest sem-arxiv-test-system-prompt-math-rules ()
+  "The system prompt forbids paper macros and $ math, and asks for \\( \\)."
+  (let ((prompt (sem-arxiv--build-system-prompt)))
+    (should (string-match-p "MATH RULES" prompt))
+    (should (string-match-p (regexp-quote "`\\( ... \\)`") prompt))
+    (should (string-match-p (regexp-quote "Never use `$...$`") prompt))
+    (should (string-match-p "NEVER use a macro defined by the paper" prompt))
+    (should-not (string-match-p (regexp-quote "inline LaTeX `$...$`") prompt))
+    ;; The output-language instruction stays the last line.
+    (should (string-match-p "OUTPUT LANGUAGE: .*\\'" prompt))))
+
 ;;; Pipeline
 
 (ert-deftest sem-arxiv-test-process-saves-paper-node ()

@@ -207,6 +207,17 @@ Signals an error if the CLI is not installed."
 
 ;;; Prompts
 
+(defconst sem-arxiv--math-rules
+  (concat
+   "\n\n=== MATH RULES (org-mode renders formulas with standard LaTeX only) ===\n"
+   "- Inline math: `\\( ... \\)`. Display math: `\\[` and `\\]`, each on its own line. Never use `$...$` or `$$...$$`.\n"
+   "- Use only standard LaTeX, amsmath and amssymb commands, e.g. `\\mathbb`, `\\mathcal`, `\\frac`, `\\sum`, `\\le`, `\\log`, `\\operatorname{...}`.\n"
+   "- NEVER use a macro defined by the paper (`\\newcommand`, `\\renewcommand`, `\\def`, `\\DeclareMathOperator` at the top of the body). Replace it with its definition: `\\F` defined as `\\mathbb{F}` becomes `\\mathbb{F}`; `\\argmax` becomes `\\operatorname{arg\\,max}`; a macro for a method name becomes the plain-text name.\n"
+   "- No `\\label`, `\\ref`, `\\eqref`, `\\cite`, `\\tag` or equation environments; refer to equations and papers in words.\n"
+   "- Never put math inside `=code=`, `~verbatim~`, headings or link descriptions.\n"
+   "- Keep formulas short: the key definitions and bounds, not derivations. If a formula would need non-standard commands, describe it in words instead.")
+  "Formula rules appended to the paper system prompt.")
+
 (defun sem-arxiv--build-system-prompt ()
   "Build the system prompt for paper node generation.
 Reads OUTPUT_LANGUAGE at call time (default \"English\")."
@@ -220,11 +231,12 @@ Reads OUTPUT_LANGUAGE at call time (default \"English\")."
      "3. Below the property drawer, copy the `#+title:`, `#+ROAM_REFS:` and `#+filetags:` lines exactly as given in the expected format.\n"
      "4. Use exactly these sections in this order: `* Summary`, `* Contributions`, `* Method`, `* Results`, `* Limitations`, `* Notes`.\n"
      "5. The first line of the `* Summary` section MUST be: `Source: [[ABS_URL][ABS_URL]]` with the given URL.\n"
-     "6. The paper body is LaTeX source (macro definitions first) or text extracted from a PDF. Expand macros mentally. Write math as inline LaTeX `$...$`; do not copy long LaTeX fragments.\n"
+     "6. The paper body is LaTeX source (macro definitions first) or text extracted from a PDF. Read the paper's macros using their definitions, but never write them in your output (see MATH RULES). Do not copy long LaTeX fragments.\n"
      "7. In `* Results`, report concrete numbers, datasets and baselines when the paper gives them.\n"
      "8. In `* Limitations`, list limitations stated by the authors and obvious ones they do not state.\n"
      "9. Do NOT write a References or Bibliography section; it is added automatically.\n"
      "10. When Umbrella Nodes are provided, include at least one explicit link to a provided node ID using: `[[id:GIVEN-ID][Title]]`, preferably in `* Notes`."
+     sem-arxiv--math-rules
      (format "\n\nOUTPUT LANGUAGE: Write your entire response in %s. Do not use any other language." output-language))))
 
 (defun sem-arxiv--build-user-prompt (paper body umbrella-nodes-alist)
