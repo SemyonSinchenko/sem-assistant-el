@@ -10,11 +10,22 @@
 (require 'cl-lib)
 (require 'sem-mock)
 
-;; Set prompts directory before loading sem-rss so tests can find prompt files
-;; Test file is at app/elisp/tests/sem-rss-test.el, prompts at data/prompts/
-(setq sem-rss-prompts-dir
-      (expand-file-name "../../../data/prompts/"
-                        (file-name-directory (or load-file-name buffer-file-name))))
+;; Set prompts directory before loading sem-rss so tests can find prompt files.
+;; Templates come from the repository's *-prompt.example.txt files, never from
+;; the operator's private data/prompts/ (absent in CI and in the rollout image).
+(defvar sem-rss-test--prompts-dir
+  (let ((repo-root (expand-file-name "../../../"
+                                     (file-name-directory
+                                      (or load-file-name buffer-file-name))))
+        (dir (make-temp-file "sem-rss-test-prompts-" t)))
+    (dolist (name '("general-prompt" "arxiv-prompt"))
+      (copy-file (expand-file-name (concat name ".example.txt") repo-root)
+                 (expand-file-name (concat name ".txt") dir) t))
+    (add-hook 'kill-emacs-hook (lambda () (delete-directory dir t)))
+    (file-name-as-directory dir))
+  "Temporary prompts directory filled from the repository examples.")
+
+(setq sem-rss-prompts-dir sem-rss-test--prompts-dir)
 
 (require 'sem-rss)
 
