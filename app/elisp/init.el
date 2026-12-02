@@ -284,6 +284,7 @@ sem-prompts must load before sem-router and sem-url-capture."
     (require 'sem-prompts)
     (require 'sem-rules)
     (require 'sem-url-capture)
+    (require 'sem-arxiv)
     (require 'sem-git-sync)
     (require 'sem-router)
     (require 'sem-planner)

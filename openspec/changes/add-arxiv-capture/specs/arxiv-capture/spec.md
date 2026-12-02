@@ -23,9 +23,9 @@ both new-style ids (`YYMM.NNNN` / `YYMM.NNNNN`) and old-style ids
 The system SHALL install a `sem-arxiv` CLI in the Emacs container via
 `uv tool install`. `sem-arxiv fetch <url-or-id> --max-chars N` SHALL print one
 JSON object with keys `id`, `version`, `abs_url`, `title`, `authors`,
-`abstract`, `primary_category`, `categories`, `doi`, `source`, `body`,
-`bibliography`, `truncated`. It SHALL exit 0 on success, 2 on invalid input or
-a paper that does not exist, and 1 on transient failures.
+`abstract`, `primary_category`, `categories`, `category_tags`, `doi`, `source`,
+`body`, `bibliography`, `truncated`. It SHALL exit 0 on success, 2 on invalid
+input or a paper that does not exist, and 1 on transient failures.
 
 #### Scenario: LaTeX tarball
 - **WHEN** the e-print is a gzipped tar with a main `.tex` using `\input` and a `.bbl`
@@ -47,19 +47,37 @@ a paper that does not exist, and 1 on transient failures.
 - **WHEN** the arXiv API or e-print request fails with a network error, 5xx or 429
 - **THEN** the CLI exits 1
 
-### Requirement: Untrusted archives are unpacked safely
-The CLI SHALL unpack e-prints only inside a fresh temporary directory outside
-`/data`, SHALL use `tarfile` extraction filter `data`, SHALL extract only
-`.tex` and `.bbl` members, SHALL enforce download (50 MB) and unpacked
-(200 MB) size limits, and SHALL remove the directory on every exit path.
+### Requirement: Metadata and source fallbacks
+Metadata SHALL come from the arXiv API and fall back to the `citation_*` meta
+tags of `https://arxiv.org/abs/<id>` when the API call fails. Plain TeX
+sources SHALL be treated as LaTeX. An unrecognized or unusable e-print SHALL
+fall back to the text of `https://arxiv.org/pdf/<id>`.
 
-#### Scenario: Path traversal member
-- **WHEN** the tar contains a member named `../evil.tex` or an absolute path
-- **THEN** the member is not written outside the temporary directory
+#### Scenario: API blocked
+- **WHEN** the arXiv API answers HTTP 403
+- **THEN** metadata is read from the abstract page and the fetch succeeds
+
+#### Scenario: Plain TeX source
+- **WHEN** the e-print is a gzipped plain TeX file without `\documentclass`
+- **THEN** `source` is `latex` and `body` contains the TeX text
+
+#### Scenario: Unrecognized e-print
+- **WHEN** the e-print is neither TeX, tar nor PDF
+- **THEN** the body is extracted from the PDF and `source` is `pdf`
+
+### Requirement: Untrusted archives are read in memory
+The CLI SHALL read e-prints entirely in memory and SHALL NOT write any file.
+It SHALL read only regular `.tex` and `.bbl` tar members whose normalized name
+stays inside the archive root, and SHALL enforce download (50 MB) and unpacked
+(200 MB) size limits.
+
+#### Scenario: Path traversal and link members
+- **WHEN** the tar contains `../evil.tex`, an absolute path, or a symlink
+- **THEN** those members are ignored and no file is created on disk
 
 #### Scenario: Oversized archive
 - **WHEN** the unpacked size exceeds 200 MB
-- **THEN** the CLI exits 2 and leaves no files behind
+- **THEN** the e-print is rejected and the CLI falls back to the PDF
 
 ### Requirement: arXiv requests respect rate limits
 The system SHALL run at most one `sem-arxiv` process at a time with at least
@@ -103,8 +121,9 @@ SHALL NOT pass through `sem-security`.
 - **THEN** no `* References` heading is written
 
 ### Requirement: arXiv capture failures map to router failure kinds
-`sem-arxiv-process` SHALL report CLI exit 1 and timeouts as `timeout`, LLM
-429 as `rate-limited`, and CLI exit 2 as `invalid-input`. The router SHALL
+`sem-arxiv-process` SHALL report CLI timeouts as `timeout`, LLM 429 as
+`rate-limited`, CLI exit 2 as `invalid-input`, and CLI exit 1 without a
+failure kind (generic retry). The router SHALL
 treat `invalid-input` like `security-malformed`: DLQ without consuming retry
 budget.
 
@@ -114,15 +133,20 @@ budget.
 
 ### Requirement: Paper capture data stays in its privacy zone
 Paper nodes SHALL be written only to the public `org-files/` directory, and the
-CLI's temporary files SHALL never be created under `/data`.
+CLI SHALL not write files anywhere.
 
-#### Scenario: Temp directory location
-- **WHEN** the CLI unpacks an e-print
-- **THEN** the temporary directory path does not start with `/data/`
+#### Scenario: Node location
+- **WHEN** a paper capture succeeds
+- **THEN** the node file is under the notes root (`org-files/`)
+
+#### Scenario: No CLI files
+- **WHEN** the CLI processes an e-print
+- **THEN** no file is created on disk
 
 ### Requirement: org-ui arXiv capture template
-org-ui's default configuration SHALL include a capture template with id
-`arxiv`, label `arXiv`, tag `arxiv`, title `firstLine`.
+org-ui's default configuration and `org-ui/public/config.json` SHALL include a
+capture template with id `arxiv`, label `arXiv`, tag `arxiv`, title
+`firstLine`.
 
 #### Scenario: NEW menu entry
 - **WHEN** the operator opens the NEW menu in org-ui

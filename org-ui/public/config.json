@@ -4,6 +4,7 @@
   },
   "templates": [
     { "id": "link",    "label": "Link", "tag": "link",    "title": "firstLine", "icon": "link",  "placeholder": "Paste a URL (a comment may follow on the next lines)" },
+    { "id": "arxiv",   "label": "arXiv", "tag": "arxiv",   "title": "firstLine", "icon": "paper", "placeholder": "Paste an arXiv link (abs, pdf or html)" },
     { "id": "task",    "label": "Task", "tag": "task",    "title": "firstLine", "icon": "check", "placeholder": "e.g. call the accountant tomorrow !" },
     { "id": "journal", "label": "Journal", "tag": "journal", "title": "timestamp", "icon": "book",  "placeholder": "What happened?" }
   ],

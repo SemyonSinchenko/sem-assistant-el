@@ -12,6 +12,12 @@ COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /uvx /bin/
 # Install trafilatura
 RUN uv tool install -q "trafilatura>=2.0.0,<3.0.0" && uv cache clean -q
 
+# Install sem-arxiv (arXiv paper fetcher used by sem-arxiv.el)
+COPY app/python/sem-arxiv/pyproject.toml /opt/sem-arxiv/pyproject.toml
+COPY app/python/sem-arxiv/src /opt/sem-arxiv/src
+RUN uv tool install -q /opt/sem-arxiv && uv cache clean -q \
+    && "$(uv tool dir --bin)/sem-arxiv" --help >/dev/null
+
 # Install watchdog/runtime timezone dependencies
 RUN apk add --no-cache util-linux tzdata
 

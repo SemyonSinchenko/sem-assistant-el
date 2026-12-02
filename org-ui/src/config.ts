@@ -33,6 +33,7 @@ export const DEFAULT_CONFIG: Config = {
   inbox: { path: 'inbox-mobile.org' },
   templates: [
     { id: 'link', label: 'Link', tag: 'link', title: 'firstLine', icon: 'link' },
+    { id: 'arxiv', label: 'arXiv', tag: 'arxiv', title: 'firstLine', icon: 'paper' },
     { id: 'task', label: 'Task', tag: 'task', title: 'firstLine', icon: 'check' },
     { id: 'journal', label: 'Journal', tag: 'journal', title: 'timestamp', icon: 'book' },
   ],

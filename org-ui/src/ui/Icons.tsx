@@ -11,6 +11,8 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
       return <svg {...s} strokeWidth={2.4}><path d="M12 5v14M5 12h14" /></svg>;
     case 'link':
       return <svg {...s}><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></svg>;
+    case 'paper':
+      return <svg {...s}><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h6" /></svg>;
     case 'check':
       return <svg {...s}><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 12l3 3 5-6" /></svg>;
     case 'book':

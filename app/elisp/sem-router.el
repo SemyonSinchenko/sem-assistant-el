@@ -18,6 +18,8 @@
 (require 'sem-prompts)
 (require 'sem-time)
 
+(declare-function sem-arxiv-url-p "sem-arxiv" (url))
+
 ;;; Constants
 
 (defconst sem-router-inbox-file "/data/tasks/inbox-mobile.org"
@@ -275,14 +277,14 @@ Returns a list of headline plists with :title, :tags, :body, :link, :point, :has
 ;;; Tag Detection
 
 (defun sem-router--is-link-headline (headline)
-  "Check if HEADLINE is a link headline (has @link tag or URL as title).
+  "Check if HEADLINE is a link headline (has @link/@arxiv tag or URL as title).
 Returns the URL if it's a link headline, nil otherwise."
   (let ((tags (plist-get headline :tags))
         (link (plist-get headline :link))
         (title (plist-get headline :title)))
     (cond
-     ;; Check for @link tag - return link if available, otherwise check title
-     ((member "link" tags)
+     ;; Check for @link/@arxiv tag - return link if available, otherwise check title
+     ((or (member "link" tags) (member "arxiv" tags))
       (or link (when (string-match-p "^https?://" title) title)))
      ;; Check if title is a URL (no @link tag needed)
      ((string-match-p "^https?://" title) title)
@@ -1261,6 +1263,17 @@ This is called by sem-core-process-inbox."
                 ;; Route based on tag/type
                 (let ((url (sem-router--is-link-headline headline)))
                   (cond
+                   ;; :arxiv: headline without an arXiv URL -> DLQ, no dispatch
+                   ((and url
+                         (member "arxiv" (plist-get headline :tags))
+                         (not (progn (require 'sem-arxiv) (sem-arxiv-url-p url))))
+                    (sem-core-log-error "router" "URL-CAPTURE"
+                                        (format "Not an arXiv URL in :arxiv: headline, moved to DLQ: %s" url)
+                                        title nil)
+                    (sem-core--mark-dlq hash nil nil)
+                    (sem-router--runtime-message "route" "DLQ"
+                                                 (append (sem-router--runtime-correlation-fields dispatch-batch-id hash)
+                                                         (list (cons "reason" "not-arxiv-url")))))
                    ;; Link headline -> URL capture (async)
                    (url
                     (let (url-completion-callback)
@@ -1297,15 +1310,16 @@ This is called by sem-core-process-inbox."
                                      (when (fboundp 'sem-core--batch-barrier-check)
                                        (sem-core--batch-barrier-check dispatch-batch-id)))
                                  (let ((failure-kind (plist-get context :failure-kind)))
-                                   (if (eq failure-kind 'security-malformed)
+                                   (if (memq failure-kind '(security-malformed invalid-input))
                                        (progn
                                          (sem-core-log "router" "URL-CAPTURE" "DLQ"
-                                                       (format "URL capture security preflight failed, moved to DLQ: %s" url)
+                                                       (format "URL capture failed permanently (%s), moved to DLQ: %s"
+                                                               failure-kind url)
                                                        nil)
                                          (sem-core--mark-dlq hash title nil)
                                          (sem-router--runtime-message "url-callback" "DLQ"
                                                                       (append (sem-router--runtime-correlation-fields dispatch-batch-id hash)
-                                                                              (list (cons "reason" "security-malformed")))))
+                                                                              (list (cons "reason" (symbol-name failure-kind))))))
                                      (let ((retry-count (sem-core--increment-retry hash)))
                                        (if (>= retry-count 3)
                                            (progn

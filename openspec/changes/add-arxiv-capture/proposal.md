@@ -18,7 +18,8 @@ tokens.
   API, downloads the e-print, safely unpacks it, prepares the LaTeX body
   (abstract first, main text up to `\appendix`, appendices only if budget
   remains, character limit), extracts the raw bibliography, and falls back to
-  `pypdf` text extraction for PDF-only submissions. Output is one JSON object
+  `pypdf` text extraction for PDF-only submissions. Metadata falls back to the
+  abstract page when the API is unreachable. Output is one JSON object
   on stdout.
 - New elisp module `sem-arxiv.el`: runs `sem-arxiv` asynchronously, builds a
   paper-specific prompt, reuses the url-capture umbrella/validation/save path,
@@ -72,8 +73,8 @@ tokens.
 - Paper nodes are written to `/data/org-roam/org-files/` (**public** roam
   graph), the same zone as `:link:` nodes. Content is public: arXiv metadata,
   an LLM summary of a public paper, and the paper's public bibliography.
-- Downloaded e-prints are unpacked in a per-request temporary directory under
-  the container's temp dir (**daemon internals**, never under `/data`) and are
-  deleted after the run.
+- Downloaded e-prints are processed in memory by the CLI; nothing is written
+  to disk (**daemon internals**, never under `/data`).
 - No new paths under `/data/org-roam`; `sem-git-sync-private-paths` is
-  unchanged. A test asserts the CLI temp directory is outside `/data/org-roam`.
+  unchanged. Tests assert the node lands under the notes root and the CLI
+  creates no files.

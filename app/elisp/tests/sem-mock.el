@@ -157,6 +157,42 @@ callback immediately."
   (setq sem-mock-trafilatura-exit-code 0)
   (advice-remove 'call-process #'sem-mock--call-process-mock))
 
+;;; arXiv Mocks
+
+(defun sem-mock-arxiv-paper (&rest overrides)
+  "Return a `sem-arxiv' CLI result plist; OVERRIDES replace keys."
+  (let ((paper (list :id "2401.12345" :version "v2"
+                     :abs_url "https://arxiv.org/abs/2401.12345"
+                     :title "A Fast\n  Join Algorithm"
+                     :authors '("Ada Lovelace" "Jürgen Müller")
+                     :abstract "We present a join."
+                     :primary_category "cs.DB"
+                     :categories '("cs.DB" "physics.soc-ph")
+                     :category_tags '("arxiv_cs_DB" "arxiv_physics_soc_ph")
+                     :doi "10.1145/1234.5678"
+                     :source "latex"
+                     :body "\\section{Intro} Joins are \\emph{fast}."
+                     :bibliography "\\begin{thebibliography}{1}\n* starred\n#+begin_x\n\\bibitem{k} Knuth.\n\\end{thebibliography}\n"
+                     :truncated nil)))
+    (while overrides
+      (setq paper (plist-put paper (pop overrides) (pop overrides))))
+    paper))
+
+(defun sem-mock-arxiv-fetch-async (result)
+  "Return a synchronous stand-in for `sem-arxiv--fetch-async' delivering RESULT."
+  (lambda (_url _timeout callback)
+    (funcall callback result)
+    t))
+
+(defun sem-mock-arxiv-reset ()
+  "Reset the `sem-arxiv' job queue state."
+  (when (and (boundp 'sem-arxiv--pump-timer) sem-arxiv--pump-timer)
+    (cancel-timer sem-arxiv--pump-timer))
+  (setq sem-arxiv--queue nil
+        sem-arxiv--busy nil
+        sem-arxiv--last-start nil
+        sem-arxiv--pump-timer nil))
+
 ;;; Org-Roam Mocks
 
 (defvar sem-mock-org-roam-db-result nil

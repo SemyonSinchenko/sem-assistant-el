@@ -48,10 +48,14 @@ The graph is also consumed by org-roam-ladybug, whose `Node` schema exposes
    of callback/retry logic.
 
 2. **All fetching and preprocessing in a Python CLI (`sem-arxiv`).** Installed
-   like trafilatura (`uv tool install` from `app/python/sem-arxiv`). Python
-   has `tarfile` with `filter='data'` (rejects absolute paths, `..`, links,
-   devices) and a mature XML/HTTP stdlib; the only third-party dependency is
-   `pypdf` (pure Python, works on Alpine/musl, no `apk add poppler`).
+   like trafilatura (`uv tool install` from `app/python/sem-arxiv`). Stdlib
+   `tarfile`, XML and HTTP; the only third-party dependency is `pypdf` (pure
+   Python, works on Alpine/musl, no `apk add poppler`). Archives are read in
+   memory (`tarfile` over `BytesIO`, `extractfile` per member), so nothing is
+   ever written to disk and traversal/links cannot reach the filesystem.
+   Metadata: arXiv API, falling back to the abstract page's `citation_*` meta
+   tags; during implementation export.arxiv.org returned HTTP 403 for every
+   User-Agent from a hosting IP while arxiv.org served the same paper.
    Contract:
    - `sem-arxiv fetch <url-or-id> --max-chars N` → stdout: one JSON object
      `{id, version, abs_url, title, authors[], abstract, primary_category,
@@ -60,23 +64,27 @@ The graph is also consumed by org-roam-ladybug, whose `Node` schema exposes
    - exit 0 success; exit 2 invalid input (not an arXiv id/URL) or paper not
      found — non-retryable; exit 1 transient failure (network, 5xx, 429) —
      retryable; diagnostic message on stderr.
+   - `category_tags` (`arxiv_<cat>`, `.`/`-` → `_`) is computed by the CLI so
+     the tag rule lives in one place.
 
 3. **LaTeX preparation (Python).**
    - Format detection by magic bytes (`1f8b` gzip, then `ustar` at offset 257
-     for tar; `%PDF`), never by HTTP headers.
-   - Limits: download ≤ 50 MB, unpacked total ≤ 200 MB, only `*.tex`,
-     `*.bbl` members extracted, all inside a fresh `tempfile.mkdtemp()`
-     removed in `finally`.
+     for tar; `%PDF`), never by HTTP headers. A non-tar text with many TeX
+     control sequences is plain TeX (1990s harvmac papers have no
+     `\documentclass`). Anything else, or an over-limit archive, falls back
+     to `arxiv.org/pdf/<id>`.
+   - Limits: download ≤ 50 MB, unpacked total ≤ 200 MB, ≤ 5000 members, only
+     regular `*.tex` / `*.bbl` members read.
    - Main file: the `.tex` containing both `\documentclass` and
      `\begin{document}`; on ties prefer `main.tex` / `ms.tex`, then the
      largest. `\input{}` / `\include{}` expanded recursively (depth ≤ 10,
      paths confined to the unpack dir).
    - Cleaning order: strip comments (`%` to EOL, not `\%`) **first**; keep
      `\newcommand` / `\renewcommand` / `\def` / `\DeclareMathOperator` from
-     the preamble and drop the rest; drop `figure*`/`figure`/`table`
-     environments' graphics commands, `\includegraphics`, and the
-     bibliography (`thebibliography` env, `\bibliography{}`,
-     `\printbibliography`).
+     the preamble and drop the rest; drop `\includegraphics` and picture
+     environments (`tikzpicture`, `pgfpicture`, `axis`, `forest`) but keep
+     figure captions and tables (results live there); drop the bibliography
+     (`thebibliography` env, `\bibliography{}`, `\printbibliography`).
    - Budget: abstract, then main text up to `\appendix`, then appendices while
      the `--max-chars` budget remains; `truncated` reports a cut.
    - Bibliography: the `.bbl` matching the main file stem (else the only
@@ -86,7 +94,8 @@ The graph is also consumed by org-roam-ladybug, whose `Node` schema exposes
    - Politeness: 3 s pause between the API and e-print requests, User-Agent
      `sem-assistant/<version> (mailto from env SEM_ARXIV_CONTACT)`.
 
-4. **Cross-item rate limiting in elisp.** One batch can dispatch several arXiv
+4. **Cross-item rate limiting in elisp.** The queue slot is released when the
+   CLI exits, not after the LLM call: only arXiv requests need spacing. One batch can dispatch several arXiv
    captures at once. `sem-arxiv.el` keeps a FIFO queue and runs at most one
    `sem-arxiv` process at a time, with ≥ 3 s between process starts. A
    capture's 5-minute deadline starts when its process starts, so queue wait
@@ -96,7 +105,10 @@ The graph is also consumed by org-roam-ladybug, whose `Node` schema exposes
    `200000`, passed as `--max-chars`. The elisp side collapses whitespace but
    does not truncate again (bypasses `sem-url-capture-max-chars`).
 
-6. **Deterministic node fields; the LLM writes only prose.** The LLM gets
+6. **Deterministic node fields; the LLM writes only prose.** Prompts live in
+   `sem-arxiv.el`, like the url-capture prompt in `sem-url-capture.el`; the LLM
+   call, validation and atomic save are shared through
+   `sem-url-capture--request-node`. The LLM gets
    metadata + body and returns the node in the url-capture format with
    sections `* Summary` (first line `Source: [[<abs_url>][<abs_url>]]`),
    `* Contributions`, `* Method`, `* Results`, `* Limitations`, `* Notes`
@@ -147,8 +159,8 @@ The graph is also consumed by org-roam-ladybug, whose `Node` schema exposes
 
 - Rebuild the image (installs `sem-arxiv`), restart the daemon. No data
   migration; existing `:link:` nodes for arXiv URLs are left as is.
-- Rebuild org-ui to get the new template; a runtime config with its own
-  `templates` must add the `arxiv` entry manually.
+- org-ui: the template is in both `DEFAULT_CONFIG` and the tracked
+  `org-ui/public/config.json`; `make rollout` rebuilds the UI.
 - Rollback: `git revert`; created paper nodes remain valid org-roam nodes.
 
 ## Open Questions

@@ -26,6 +26,17 @@ pipeline.
 - Headline tagged =:link:= is routed to URL capture flow.
 - Headline title that starts with =http://= or =https://= is treated as link
   capture even without =:link:=.
+- Headline tagged =:arxiv:= (org-ui: New → arXiv) captures an arXiv paper as a
+  =:paper:= node. arXiv links sent as =:link:= or untagged are routed there
+  too. The =sem-arxiv= CLI (=app/python/sem-arxiv=) reads the LaTeX source
+  (any year; PDF text for PDF-only papers), the LLM writes Summary /
+  Contributions / Method / Results / Limitations / Notes, and the node gets
+  =#+ROAM_REFS: https://arxiv.org/abs/<id>=, filetags =:paper:= plus
+  =arxiv_<category>= per category (e.g. =arxiv_cs_DB=), and the raw
+  bibliography under =* References= in a =#+begin_export latex= block
+  (=:REFS: raw=) for later processing. Body budget: =ARXIV_MAX_CHARS=
+  (default 200000). Optional =SEM_ARXIV_CONTACT= (email) goes into the
+  User-Agent of arXiv requests.
 - Unknown headline types are skipped and logged.
 
 ** Daily plan

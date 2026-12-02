@@ -30,6 +30,9 @@
 (require 'sem-prompts)
 (require 'sem-security)
 
+(declare-function sem-arxiv-url-p "sem-arxiv" (url))
+(declare-function sem-arxiv-process "sem-arxiv" (url &optional callback))
+
 ;;; Constants
 
 (defconst sem-url-capture-max-chars
@@ -336,12 +339,21 @@ The returned path is always under the resolved notes root."
 
 ;;; Validation and Save
 
-(defun sem-url-capture--validate-and-save (llm-response url &optional masked-response)
+(defun sem-url-capture--title-of (content)
+  "Return the `#+title:' value of org CONTENT, or nil."
+  (when (string-match "^#\\+title:[ \t]*\\(.*[^ \t\n]\\)" content)
+    (match-string 1 content)))
+
+(defun sem-url-capture--validate-and-save (llm-response url &optional masked-response
+                                                        finalize-fn)
   "Validate LLM-RESPONSE and save as org-roam node.
 
 URL is the original article URL for error reporting.
 MASKED-RESPONSE is the LLM output before sensitive blocks were restored;
 when given, it is what gets logged on failure instead of LLM-RESPONSE.
+FINALIZE-FN, when non-nil, is called with the validated node text and
+returns the text to write; the file name slug follows its `#+title:'.
+If FINALIZE-FN signals, nothing is written and nil is returned.
 
 Validation steps:
 1. Write to temporary buffer
@@ -438,10 +450,22 @@ Returns the filepath on success, nil on validation failure."
 
             ;; Extract title for slug generation
             (if title-value
-                (let* ((title title-value)
+                (let* ((content (buffer-string))
+                       (content
+                        (if finalize-fn
+                            (condition-case finalize-err
+                                (funcall finalize-fn content)
+                              (error
+                               (sem-core-log-error "url-capture" "URL-CAPTURE"
+                                                   (format "Finalize failed: %s"
+                                                           (error-message-string finalize-err))
+                                                   url
+                                                   (or masked-response llm-response))
+                               (cl-return-from sem-url-capture--validate-and-save nil)))
+                          content))
+                       (title (or (sem-url-capture--title-of content) title-value))
                        (slug (sem-url-capture--make-slug title))
-                       (fpath (sem-url-capture--next-node-filepath slug))
-                       (content (buffer-string)))
+                       (fpath (sem-url-capture--next-node-filepath slug)))
 
                   ;; Write only to new files (never overwrite existing notes).
                   (with-temp-buffer
@@ -465,6 +489,82 @@ Returns the filepath on success, nil on validation failure."
     filepath)))
 
 ;;; Non-Interactive Entry Point
+
+(defun sem-url-capture--request-node (url callback deadline system-prompt user-prompt
+                                          security-blocks &optional finalize-fn)
+  "Ask the LLM for an org-roam node for URL and save it.
+
+SYSTEM-PROMPT and USER-PROMPT are sent with the `medium' tier.
+SECURITY-BLOCKS are restored into the response before validation.
+FINALIZE-FN, when non-nil, is passed to `sem-url-capture--validate-and-save'.
+CALLBACK and DEADLINE are as in `sem-url-capture-process'; CALLBACK is
+called exactly once with (FILEPATH CONTEXT), where CONTEXT carries
+:failure-kind `timeout' or `rate-limited' for retryable failures.
+Returns t when the LLM request was started, nil otherwise."
+  (cl-block sem-url-capture--request-node
+    (let ((completed nil)
+          (timeout-timer nil)
+          (llm-remaining-seconds (sem-url-capture--remaining-seconds deadline)))
+      (when (<= llm-remaining-seconds 0)
+        (sem-url-capture--log-timeout-fail url "orchestration")
+        (when callback
+          (funcall callback nil (list :url url :failure-kind 'timeout)))
+        (cl-return-from sem-url-capture--request-node nil))
+
+      (setq timeout-timer
+            (run-at-time llm-remaining-seconds nil
+                         (lambda ()
+                           (unless completed
+                             (setq completed t)
+                             (sem-url-capture--log-timeout-fail url "orchestration")
+                             (when callback
+                               (funcall callback nil (list :url url :failure-kind 'timeout)))))))
+
+      (require 'sem-llm)
+      (sem-llm-request user-prompt system-prompt
+                       (lambda (response info context)
+                         "Callback for sem-llm-request.
+Calls sem-url-capture--validate-and-save with restored sensitive content."
+                         (unless completed
+                           (setq completed t)
+                           (when timeout-timer
+                             (cancel-timer timeout-timer)
+                             (setq timeout-timer nil))
+                           (let ((filepath nil)
+                                 (url (plist-get context :url))
+                                 (error-value (plist-get info :error)))
+                             (if (and response (not (string-empty-p response)))
+                                 ;; Restore sensitive blocks before validation
+                                 (let ((restored-response (sem-security-restore-from-llm response (plist-get context :security-blocks))))
+                                   (setq filepath (sem-url-capture--validate-and-save
+                                                   restored-response url response finalize-fn))
+                                   (when filepath
+                                     (setq context (plist-put context :security-blocks nil))))
+                               (progn
+                                 (cond
+                                  ((sem-url-capture--timeout-error-p error-value)
+                                   (sem-url-capture--log-timeout-fail url "llm")
+                                   (setq context (plist-put context :failure-kind 'timeout)))
+                                  ((sem-llm-rate-limit-p error-value)
+                                   ;; Transient upstream rate limit: the
+                                   ;; llm module already logged the cause;
+                                   ;; the router schedules an in-process
+                                   ;; backoff retry.
+                                   (setq context (plist-put context :failure-kind 'rate-limited)))
+                                  (t
+                                   (sem-core-log-error "url-capture" "URL-CAPTURE"
+                                                       (format "LLM request failed: %s"
+                                                               error-value)
+                                                       url
+                                                       response)))
+                                 (setq filepath nil)))
+                             ;; Call the completion callback if provided
+                             (when callback
+                               (funcall callback filepath context)))))
+                       (list :security-blocks security-blocks :url url)
+                       'medium)
+      ;; Return immediately - processing continues asynchronously
+      t)))
 
 (defun sem-url-capture--process-fetched (url callback deadline fetch-result)
   "Continue URL capture for URL after the fetch finished with FETCH-RESULT.
@@ -501,75 +601,12 @@ Returns t when the LLM request was started, nil on failure."
                      (funcall callback nil (list :url url :failure-kind 'security-malformed)))
                    (cl-return-from sem-url-capture--process-fetched nil)))
 
-                (let* ((umbrella-nodes (sem-url-capture--get-umbrella-nodes))
-                       (system-prompt (sem-url-capture--build-system-prompt))
-                       (user-prompt (sem-url-capture--build-user-prompt url tokenized-text umbrella-nodes))
-                       (completed nil)
-                       (timeout-timer nil)
-                       (llm-remaining-seconds (sem-url-capture--remaining-seconds deadline)))
-
-                (when (<= llm-remaining-seconds 0)
-                  (sem-url-capture--log-timeout-fail url "orchestration")
-                  (when callback
-                    (funcall callback nil (list :url url :failure-kind 'timeout)))
-                  (cl-return-from sem-url-capture--process-fetched nil))
-
-                (setq timeout-timer
-                      (run-at-time llm-remaining-seconds nil
-                                   (lambda ()
-                                     (unless completed
-                                       (setq completed t)
-                                       (sem-url-capture--log-timeout-fail url "orchestration")
-                                       (when callback
-                                         (funcall callback nil (list :url url :failure-kind 'timeout)))))))
-
-                ;; Request LLM via sem-llm-request with callback
-                (require 'sem-llm)
-                 (sem-llm-request user-prompt system-prompt
-                                  (lambda (response info context)
-                                    "Callback for sem-llm-request.
-Calls sem-url-capture--validate-and-save with restored sensitive content."
-                                    (unless completed
-                                      (setq completed t)
-                                      (when timeout-timer
-                                        (cancel-timer timeout-timer)
-                                        (setq timeout-timer nil))
-                                      (let ((filepath nil)
-                                            (url (plist-get context :url))
-                                            (error-value (plist-get info :error)))
-                                        (if (and response (not (string-empty-p response)))
-                                            ;; Restore sensitive blocks before validation
-                                            (let ((restored-response (sem-security-restore-from-llm response (plist-get context :security-blocks))))
-                                              (setq filepath (sem-url-capture--validate-and-save
-                                                              restored-response url response))
-                                              (when filepath
-                                                (setq context (plist-put context :security-blocks nil))))
-                                          (progn
-                                            (cond
-                                             ((sem-url-capture--timeout-error-p error-value)
-                                              (sem-url-capture--log-timeout-fail url "llm")
-                                              (setq context (plist-put context :failure-kind 'timeout)))
-                                             ((sem-llm-rate-limit-p error-value)
-                                              ;; Transient upstream rate limit: the
-                                              ;; llm module already logged the cause;
-                                              ;; the router schedules an in-process
-                                              ;; backoff retry.
-                                              (setq context (plist-put context :failure-kind 'rate-limited)))
-                                             (t
-                                              (sem-core-log-error "url-capture" "URL-CAPTURE"
-                                                                  (format "LLM request failed: %s"
-                                                                          error-value)
-                                                                  url
-                                                                  response)))
-                                            (setq filepath nil)))
-                                        ;; Call the completion callback if provided
-                                        (when callback
-                                          (funcall callback filepath context)))))
-                                  (list :security-blocks security-blocks :url url)
-                                  'medium)
-
-                  ;; Return immediately - processing continues asynchronously
-                  t))
+                (sem-url-capture--request-node
+                 url callback deadline
+                 (sem-url-capture--build-system-prompt)
+                 (sem-url-capture--build-user-prompt
+                  url tokenized-text (sem-url-capture--get-umbrella-nodes))
+                 security-blocks))
             (progn
               (if (eq fetch-kind 'timeout)
                   (sem-url-capture--log-timeout-fail url "fetch")
@@ -603,7 +640,8 @@ CALLBACK is an optional function of (filepath context) called when complete.
   - CONTEXT contains :url and other metadata.
 
 This is the non-interactive entry point callable from sem-router.el.
-It orchestrates the full pipeline:
+arXiv URLs are handed to `sem-arxiv-process' (same CALLBACK contract).
+For other URLs it orchestrates the full pipeline:
 1. Fetch content using trafilatura
 2. Sanitize text for token efficiency
 3. Apply security masking (sanitize sensitive blocks for LLM)
@@ -620,6 +658,8 @@ it synchronously, the result of the remaining pipeline is returned.
 The CALLBACK is invoked when complete.
 If no callback is provided, processing still happens asynchronously."
   (cl-block sem-url-capture-process
+    (when (and (require 'sem-arxiv nil t) (sem-arxiv-url-p url))
+      (cl-return-from sem-url-capture-process (sem-arxiv-process url callback)))
     (condition-case err
         (let* ((deadline (time-add (current-time)
                                    (seconds-to-time sem-url-capture-timeout-seconds)))

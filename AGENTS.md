@@ -151,6 +151,7 @@ app/elisp/              Source modules (load order matters — see init.el)
   sem-prompts.el        Prompt templates and cheat-sheets
   sem-router.el         Inbox parsing and routing
   sem-url-capture.el    URL → org-roam pipeline
+  sem-arxiv.el          arXiv paper → :paper: node (uses app/python/sem-arxiv CLI)
   sem-rss.el            RSS/arXiv digest generation
   sem-planner.el        Pass 2 scheduling of new tasks
   sem-daily-plan.el     Morning day plan (/data/tasks/daily-plan.org)
@@ -161,6 +162,7 @@ app/elisp/              Source modules (load order matters — see init.el)
   tests/                ERT test suite
     sem-mock.el         Shared mock helpers (load first)
     sem-test-runner.el  Full suite runner
+app/python/sem-arxiv/   arXiv fetcher CLI (pytest: make test-python)
 dev/
   elisplint.sh          Parenthesis linter
 ```
@@ -267,7 +269,7 @@ Use `sem-core-log-error` for failures (also writes to `errors.org`):
 (sem-core-log-error "router" "INBOX-ITEM" error-message input-text raw-llm-output)
 ```
 
-Valid MODULE values: `core`, `router`, `rss`, `url-capture`, `security`, `llm`,
+Valid MODULE values: `core`, `router`, `rss`, `url-capture`, `arxiv`, `security`, `llm`,
 `elfeed`, `purge`, `init`, `git-sync`, `planner`, `orgnote`.
 
 Valid STATUS values: `OK`, `RETRY`, `DLQ`, `SKIP`, `FAIL`.

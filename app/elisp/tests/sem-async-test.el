@@ -199,7 +199,7 @@ Called with RESULT and CONTEXT."
               ((symbol-function 'sem-security-sanitize-urls)
                (lambda (text) text))
               ((symbol-function 'sem-url-capture--validate-and-save)
-               (lambda (_response _url &optional _masked) mock-filepath)))
+               (lambda (_response _url &optional _masked _finalize) mock-filepath)))
       (sem-url-capture-process "http://example.com" #'sem-async-test--callback-2arg)
       ;; Callback should receive the filepath
       (should sem-async-test--callback-called)
